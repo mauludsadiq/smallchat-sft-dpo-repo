@@ -3,3 +3,14 @@ __pycache__/
 *.pyc
 .DS_Store
 runs/
+
+# local backups / scratch
+*.bak
+*.bak.*
+*.broken.*
+*~ 
+
+# packaging artifacts
+*.egg-info/
+dist/
+build/
