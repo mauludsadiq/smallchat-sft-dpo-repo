@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+
+def load_prompts_jsonl(path: str):
+    rows = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if "prompt" not in r:
+                raise ValueError("Each JSONL row must contain a 'prompt' field.")
+            rows.append(r)
+    return rows
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model_id", required=True)
+    ap.add_argument("--prompts_jsonl", required=True)
+    ap.add_argument("--out_jsonl", required=True)
+    ap.add_argument("--offload_dir", default=None)
+    ap.add_argument("--max_new_tokens", type=int, default=256)
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--top_p", type=float, default=0.95)
+    args = ap.parse_args()
+
+    # Ensure output dir exists
+    Path(args.out_jsonl).parent.mkdir(parents=True, exist_ok=True)
+    if args.offload_dir:
+        Path(args.offload_dir).mkdir(parents=True, exist_ok=True)
+
+    tok = AutoTokenizer.from_pretrained(args.model_id, use_fast=True)
+
+    # device_map="auto" helps on Mac, but may require offload_folder
+    model = AutoModelForCausalLM.from_pretrained(
+        args.model_id,
+        device_map="auto",
+        offload_folder=args.offload_dir,
+        low_cpu_mem_usage=True,
+        torch_dtype="auto",
+    )
+    model.eval()
+
+    rows = load_prompts_jsonl(args.prompts_jsonl)
+
+    rows_out = []
+    do_sample = args.temperature is not None and args.temperature > 0.0
+
+    for r in rows:
+        prompt = r["prompt"]
+
+                # Render as chat prompt if tokenizer supports it
+        if hasattr(tok, "apply_chat_template"):
+            chat = [{"role":"user","content": prompt}]
+            prompt_text = tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=True)
+        else:
+            prompt_text = prompt
+        inputs = tok(prompt_text, return_tensors="pt")
+        # Send tensors to model device (works even when model sharded)
+        if hasattr(model, "device"):
+            inputs = {k: v.to(model.device) for k, v in inputs.items()}
+
+        with torch.no_grad():
+            out = model.generate(
+                **inputs,
+                max_new_tokens=args.max_new_tokens,
+                do_sample=do_sample,
+                temperature=(args.temperature if do_sample else None),
+                top_p=(args.top_p if do_sample else None),
+                pad_token_id=(tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id),
+                eos_token_id=tok.eos_token_id,
+            )
+
+        prompt_len = int(inputs["input_ids"].shape[-1])
+        completion_ids = out[0][prompt_len:]
+        decoded = tok.decode(completion_ids, skip_special_tokens=True).strip()
+
+        rows_out.append({"prompt": prompt, "response": decoded})
+
+    with open(args.out_jsonl, "w", encoding="utf-8") as f:
+        for r in rows_out:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    print(f"Wrote {len(rows_out)} samples to {args.out_jsonl}")
+
+
+if __name__ == "__main__":
+    main()

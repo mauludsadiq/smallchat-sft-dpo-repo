@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smallchat-sft-dpo"
+version = "0.1.0"
+description = "Minimal SFT->DPO repo for small chat models"
+requires-python = ">=3.9"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name="MS Allah"}]
+dependencies = [
+  "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+train = [
+  "torch>=2.1",
+  "transformers>=4.45",
+  "datasets>=2.20",
+  "accelerate>=0.33",
+  "peft>=0.12",
+  "trl>=0.11",
+  "safetensors>=0.4",
+  "tqdm>=4.66",
+  "pyyaml>=6.0.1",
+  "rich>=13.7",
+  # Optional: uncomment if you will use 4-bit QLoRA on CUDA
+  # "bitsandbytes>=0.43",
+]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
